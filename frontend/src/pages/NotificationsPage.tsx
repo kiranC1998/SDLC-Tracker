@@ -14,8 +14,13 @@ export default function NotificationsPage() {
 
   useEffect(load, []);
 
-  const markRead = async (id: string) => {
-    await api.patch(`/notifications/${id}/read`);
+  const markRead = async (id: string, priority: string) => {
+    let comment: string | undefined;
+    if (['HIGH', 'CRITICAL'].includes(priority)) {
+      comment = window.prompt('A comment is required to dismiss this — what did you do about it?') || undefined;
+      if (!comment) return;
+    }
+    await api.patch(`/notifications/${id}/read`, { comment });
     load();
   };
 
@@ -40,7 +45,7 @@ export default function NotificationsPage() {
                 <p style={{ margin: '4px 0' }}>{n.message}</p>
                 <span style={{ fontSize: 12, color: '#7f8c8d' }}>{new Date(n.createdAt).toLocaleString()}</span>
               </div>
-              {!n.isRead && <button onClick={() => markRead(n.id)}>Mark read</button>}
+              {!n.isRead && <button onClick={() => markRead(n.id, n.priority)}>Mark read</button>}
             </div>
           </li>
         ))}

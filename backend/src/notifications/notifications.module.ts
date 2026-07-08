@@ -1,6 +1,8 @@
-import { Body, Controller, Get, Module, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, Module, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { PrismaModule, PrismaService } from '../common/prisma.module';
+import { Request } from 'express';
+import { User } from '@prisma/client';
 
 @Controller('notifications')
 export class NotificationsController {
@@ -25,9 +27,30 @@ export class NotificationsController {
     });
   }
 
+  // Priority (HIGH/CRITICAL) notifications back the login-blocking modal and
+  // carry the app's mutual-consent rule — they can't be silently dismissed,
+  // a comment is required, same pattern as bug acknowledge/reject.
   @UseGuards(AuthGuard('jwt'))
   @Patch(':id/read')
-  markRead(@Param('id') id: string) {
+  async markRead(@Param('id') id: string, @Body() body: { comment?: string }, @Req() req: Request & { user: User }) {
+    const notification = await this.prisma.notification.findUnique({ where: { id } });
+    if (!notification) throw new BadRequestException('Notification not found');
+
+    if (['HIGH', 'CRITICAL'].includes(notification.priority) && !body.comment) {
+      throw new BadRequestException('A comment is required to dismiss a priority notification.');
+    }
+
+    if (body.comment) {
+      await this.prisma.comment.create({
+        data: {
+          authorId: req.user.id,
+          text: body.comment,
+          taskId: notification.refEntityType === 'Task' ? notification.refEntityId : undefined,
+          bugId: notification.refEntityType === 'Bug' ? notification.refEntityId : undefined,
+        },
+      });
+    }
+
     return this.prisma.notification.update({ where: { id }, data: { isRead: true } });
   }
 

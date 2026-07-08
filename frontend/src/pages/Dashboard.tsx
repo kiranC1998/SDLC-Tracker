@@ -12,14 +12,17 @@ type Task = {
   loggedHours: number | null;
 };
 
+// Mirrors the backend's classify() in sprints.module.ts `:id/health` exactly —
+// same precedence and thresholds — per frontend-standards' rule that the two
+// must never drift apart. Update both together if this rule ever changes.
 function colorFor(task: Task): string {
-  if (['CLOSED', 'PASSED'].includes(task.status)) return '#2ecc71'; // green
-  if (task.status === 'REOPENED' || task.reopenCount > 0) return '#e74c3c'; // red
-  if (!task.dueDate) return '#3498db'; // blue - neutral
+  if (['CLOSED', 'PASSED', 'VERIFIED'].includes(task.status)) return '#2ecc71'; // green
+  if (task.status === 'REOPENED') return '#e74c3c'; // red
+  if (!task.dueDate) return '#3498db'; // blue - neutral, no deadline
   const hoursLeft = (new Date(task.dueDate).getTime() - Date.now()) / 3600000;
   if (hoursLeft < 0) return '#e74c3c'; // red - overdue
   if (hoursLeft <= 48) return '#f1c40f'; // yellow - near deadline
-  return '#3498db';
+  return '#2ecc71'; // green - on track
 }
 
 export default function Dashboard() {
@@ -39,7 +42,9 @@ export default function Dashboard() {
   }, []);
 
   const dismissPriorityNotification = async (id: string) => {
-    await api.patch(`/notifications/${id}/read`);
+    const comment = window.prompt('A comment is required to dismiss this — what did you do about it?');
+    if (!comment) return;
+    await api.patch(`/notifications/${id}/read`, { comment });
     setPriorityNotifications((list) => list.filter((n) => n.id !== id));
   };
 

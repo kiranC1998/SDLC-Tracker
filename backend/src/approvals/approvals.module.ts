@@ -1,6 +1,8 @@
-import { Body, Controller, Get, Module, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, ForbiddenException, Get, Module, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '@nestjs/passport';
 import { PrismaModule, PrismaService } from '../common/prisma.module';
+import { Request } from 'express';
+import { User } from '@prisma/client';
 
 @Controller('approvals')
 export class ApprovalsController {
@@ -31,12 +33,34 @@ export class ApprovalsController {
     });
   }
 
+  // Only a requestedTo user (or Manager/Admin, per the same override RolesGuard
+  // applies everywhere else) may decide a request — otherwise anyone with a
+  // valid token could approve/reject a request addressed to someone else.
+  // decidedById always comes from the authenticated caller, never the body,
+  // so a caller can't claim to be a different approver.
   @UseGuards(AuthGuard('jwt'))
   @Patch(':id/decide')
-  decide(@Param('id') id: string, @Body() body: { status: 'APPROVED' | 'REJECTED' | 'NEEDS_INFO'; decidedById: string }) {
+  async decide(
+    @Param('id') id: string,
+    @Body() body: { status: 'APPROVED' | 'REJECTED' | 'NEEDS_INFO' },
+    @Req() req: Request & { user: User },
+  ) {
+    const approval = await this.prisma.approvalRequest.findUnique({ where: { id } });
+    if (!approval) throw new BadRequestException('Approval request not found');
+
+    const caller = req.user;
+    const isAuthorized = caller.role === 'ADMIN' || caller.role === 'MANAGER' || approval.requestedTo.includes(caller.id);
+    if (!isAuthorized) {
+      throw new ForbiddenException('You are not one of the approvers for this request.');
+    }
+
+    if (approval.status === 'APPROVED' || approval.status === 'REJECTED') {
+      throw new BadRequestException('This request has already been decided and cannot be changed.');
+    }
+
     return this.prisma.approvalRequest.update({
       where: { id },
-      data: { status: body.status, decidedById: body.decidedById, decidedAt: new Date() },
+      data: { status: body.status, decidedById: caller.id, decidedAt: new Date() },
     });
   }
 }
