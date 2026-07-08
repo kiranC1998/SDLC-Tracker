@@ -1,0 +1,386 @@
+// Sprint Tracker — Prisma schema
+// PostgreSQL. This is the single source of truth for the app's data model.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  DEVELOPER
+  TESTER
+  TEST_LEAD
+  DEV_LEAD
+  MANAGER
+  ADMIN
+}
+
+enum UserStatus {
+  PENDING_APPROVAL
+  ACTIVE
+  REJECTED
+  DISABLED
+}
+
+enum SprintStatus {
+  PLANNED
+  ACTIVE
+  CLOSED
+}
+
+enum Priority {
+  LOW
+  MEDIUM
+  HIGH
+  CRITICAL
+}
+
+enum TaskType {
+  TASK
+  SUBTASK
+}
+
+enum TimerStatus {
+  NOT_STARTED
+  RUNNING
+  PAUSED
+}
+
+enum TaskStatus {
+  OPEN
+  IN_PROGRESS
+  BLOCKED
+  DEV_COMPLETE
+  READY_FOR_TEST
+  IN_TESTING
+  PASSED
+  FAILED
+  REOPENED
+  CLOSED
+}
+
+enum BugAckStatus {
+  PENDING
+  ACKNOWLEDGED
+  REJECTED
+}
+
+enum BugAssigneeStatus {
+  ASSIGNED
+  FIXED
+  REJECTED
+}
+
+enum BugStatus {
+  NEW
+  ASSIGNED
+  IN_PROGRESS
+  FIXED
+  BUG_CLOSURE_REQUESTED
+  VERIFIED
+  FAILED_VERIFICATION
+  REOPENED
+  ESCALATED
+  CLOSED
+  CANCELLED
+}
+
+enum ApprovalType {
+  PUSH_REQUEST
+  CLOSURE_REQUEST
+  CHANGE_REQUEST
+  BUG_CLOSURE_REQUEST
+  BUG_ACK_REQUEST
+}
+
+enum ApprovalStatus {
+  DRAFT
+  SUBMITTED
+  PENDING
+  NEEDS_INFO
+  APPROVED
+  REJECTED
+}
+
+enum EpicStatus {
+  OPEN
+  IN_PROGRESS
+  READY_FOR_TEST
+  IN_TESTING
+  CLOSED
+}
+
+model User {
+  id            String     @id @default(uuid())
+  name          String
+  email         String     @unique
+  passwordHash  String
+  employeeId    String?    @unique
+  role          Role
+  stream        String?
+  managerId     String?
+  status        UserStatus @default(PENDING_APPROVAL)
+  avatarUrl     String?
+  createdAt     DateTime   @default(now())
+  updatedAt     DateTime   @updatedAt
+
+  tasksAssigned      Task[]            @relation("TaskAssignee")
+  tasksCreated       Task[]            @relation("TaskCreator")
+  bugsAssigned       Bug[]             @relation("BugAssignee")
+  bugsReported       Bug[]             @relation("BugReporter")
+  notifications      Notification[]
+  comments           Comment[]
+  auditLogs          AuditLog[]
+  approvalsRequested ApprovalRequest[] @relation("ApprovalRequester")
+}
+
+model Sprint {
+  id        String       @id @default(uuid())
+  name      String
+  sheetName String       @unique
+  startDate DateTime
+  endDate   DateTime
+  goal      String?
+  status    SprintStatus @default(PLANNED)
+  createdBy String
+  createdAt DateTime     @default(now())
+
+  epics Epic[]
+  tasks Task[]
+  bugs  Bug[]
+  changeRequests ChangeRequest[]
+}
+
+model Epic {
+  id          String     @id @default(uuid())
+  sprintId    String
+  sprint      Sprint     @relation(fields: [sprintId], references: [id])
+  title       String
+  description String?
+  stream      String?
+  status      EpicStatus @default(OPEN)
+  ownerId     String?
+  startDate   DateTime?
+  targetDate  DateTime?
+  createdBy   String
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+
+  tasks Task[]
+  bugs  Bug[]
+}
+
+model Task {
+  id              String     @id @default(uuid())
+  sprintId        String
+  sprint          Sprint     @relation(fields: [sprintId], references: [id])
+  epicId          String?
+  epic            Epic?      @relation(fields: [epicId], references: [id])
+  title           String
+  description     String?
+  type            TaskType   @default(TASK)
+  stream          String?
+  priority        Priority   @default(MEDIUM)
+  status          TaskStatus @default(OPEN)
+  ticketRef       String?
+  estimatedHours  Float?
+  loggedHours     Float?     @default(0)
+  startDate       DateTime?
+  dueDate         DateTime?
+  actualCloseDate DateTime?
+  reopenCount     Int        @default(0)
+  timerStatus     TimerStatus @default(NOT_STARTED)
+  assignedToId    String?
+  assignedTo      User?      @relation("TaskAssignee", fields: [assignedToId], references: [id])
+  createdById     String
+  createdBy       User       @relation("TaskCreator", fields: [createdById], references: [id])
+  version         Int        @default(1) // optimistic locking
+  createdAt       DateTime   @default(now())
+  updatedAt       DateTime   @updatedAt
+
+  taggedUsers   TaggedUser[]
+  comments      Comment[]
+  attachments   Attachment[]
+  approvals     ApprovalRequest[]
+  linkedBugs    Bug[]
+  timeLogs      TimeLog[]
+}
+
+model Bug {
+  id                String       @id @default(uuid())
+  sprintId          String
+  sprint            Sprint       @relation(fields: [sprintId], references: [id])
+  epicId            String?
+  epic              Epic?        @relation(fields: [epicId], references: [id])
+  taskId            String?
+  task              Task?        @relation(fields: [taskId], references: [id])
+  title             String
+  description       String?
+  stepsToReproduce  String?
+  severity          Priority     @default(MEDIUM)
+  priority          Priority     @default(MEDIUM)
+  environment       String?
+  status            BugStatus    @default(NEW)
+  ackStatus         BugAckStatus @default(PENDING)
+  rootCauseComment  String?
+  reopenCount       Int          @default(0)
+  dueDate           DateTime?
+  closedDate        DateTime?
+  reportedById      String
+  reportedBy        User         @relation("BugReporter", fields: [reportedById], references: [id])
+  assignedToId      String?
+  assignedTo        User?        @relation("BugAssignee", fields: [assignedToId], references: [id])
+  version           Int          @default(1)
+  createdAt         DateTime     @default(now())
+  updatedAt         DateTime     @updatedAt
+
+  taggedUsers TaggedUser[]
+  comments    Comment[]
+  attachments Attachment[]
+  approvals   ApprovalRequest[]
+  assignees   BugAssignee[]
+}
+
+model ChangeRequest {
+  id          String   @id @default(uuid())
+  sprintId    String?
+  sprint      Sprint?  @relation(fields: [sprintId], references: [id])
+  title       String
+  description String?
+  impact      String?
+  justification String?
+  status      ApprovalStatus @default(DRAFT)
+  requestedBy String
+  approverId  String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// 12.1 — actual time tracking. One open (endedAt = null) TimeLog per user across
+// the whole system at any moment; starting a new one force-closes the prior one.
+model TimeLog {
+  id                String   @id @default(uuid())
+  taskId            String
+  task              Task     @relation(fields: [taskId], references: [id])
+  userId            String
+  startedAt         DateTime @default(now())
+  endedAt           DateTime?
+  durationSeconds   Int?
+  isAdhocInterrupted Boolean @default(false)
+  interruptedByTaskId String?
+  interruptionReason  String?
+  createdAt         DateTime @default(now())
+}
+
+// 12.2 — multi-assignee bugs. Overall Bug.status only advances to the testable
+// state once every row here for a given bugId is FIXED.
+model BugAssignee {
+  id       String            @id @default(uuid())
+  bugId    String
+  bug      Bug               @relation(fields: [bugId], references: [id])
+  userId   String
+  stream   String?
+  status   BugAssigneeStatus @default(ASSIGNED)
+  comment  String?
+  updatedAt DateTime         @updatedAt
+  createdAt DateTime         @default(now())
+
+  @@unique([bugId, userId])
+}
+
+// 12.3 — manual deployment gate. A Task/Bug can only move to Ready-for-Test /
+// To-Be-Tested if it's listed in a Deployment record for the target environment.
+model Deployment {
+  id               String   @id @default(uuid())
+  sprintId         String?
+  environment      String
+  deployedById     String
+  includedTaskIds  String[]
+  includedBugIds   String[]
+  notes            String?
+  deployedAt       DateTime @default(now())
+}
+
+
+model ApprovalRequest {
+  id            String         @id @default(uuid())
+  type          ApprovalType
+  status        ApprovalStatus @default(SUBMITTED)
+  requesterId   String
+  requester     User           @relation("ApprovalRequester", fields: [requesterId], references: [id])
+  requestedTo   String[]       // user ids
+  taskId        String?
+  task          Task?          @relation(fields: [taskId], references: [id])
+  bugId         String?
+  bug           Bug?           @relation(fields: [bugId], references: [id])
+  mutualConsent Boolean        @default(false)
+  decidedById   String?
+  decidedAt     DateTime?
+  createdAt     DateTime       @default(now())
+
+  comments Comment[]
+}
+
+model TaggedUser {
+  id       String  @id @default(uuid())
+  userId   String
+  taskId   String?
+  task     Task?   @relation(fields: [taskId], references: [id])
+  bugId    String?
+  bug      Bug?    @relation(fields: [bugId], references: [id])
+  taggedAt DateTime @default(now())
+}
+
+model Notification {
+  id            String   @id @default(uuid())
+  userId        String
+  user          User     @relation(fields: [userId], references: [id])
+  type          String
+  refEntityType String
+  refEntityId   String
+  message       String
+  priority      Priority @default(MEDIUM)
+  isRead        Boolean  @default(false)
+  createdAt     DateTime @default(now())
+}
+
+model Comment {
+  id            String            @id @default(uuid())
+  authorId      String
+  author        User              @relation(fields: [authorId], references: [id])
+  text          String
+  taskId        String?
+  task          Task?             @relation(fields: [taskId], references: [id])
+  bugId         String?
+  bug           Bug?              @relation(fields: [bugId], references: [id])
+  approvalId    String?
+  approval      ApprovalRequest?  @relation(fields: [approvalId], references: [id])
+  createdAt     DateTime          @default(now())
+}
+
+model Attachment {
+  id        String   @id @default(uuid())
+  fileName  String
+  url       String
+  taskId    String?
+  task      Task?    @relation(fields: [taskId], references: [id])
+  bugId     String?
+  bug       Bug?     @relation(fields: [bugId], references: [id])
+  uploadedAt DateTime @default(now())
+}
+
+model AuditLog {
+  id            String   @id @default(uuid())
+  refEntityType String
+  refEntityId   String
+  action        String
+  oldValue      String?
+  newValue      String?
+  performedById String
+  performedBy   User     @relation(fields: [performedById], references: [id])
+  timestamp     DateTime @default(now())
+}
